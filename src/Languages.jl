@@ -1,7 +1,5 @@
 module Languages
-using JSON
 using InteractiveUtils
-using RelocatableFolders
 
 	export Language
 	export english_name, isocode, name, detect
@@ -12,25 +10,21 @@ using RelocatableFolders
 	export LanguageDetector
 	export list_languages
 
-	cache = Dict()
-
 	include("types.jl")
 	include("utils.jl")
 	include("word_lists.jl")
+	include("trigram_models.jl")
 	include("whatlang.jl")
 
-    const DATA_PATH = @path joinpath(@__DIR__, "..", "data", "data.json")
-
-	function __init__()
-	    trigram_models_json = JSON.parse(read(DATA_PATH, String))
-	    global trigram_models = Dict{String, Dict}()
-	    for (script, langs) in trigram_models_json
-	        for (lang, trigrams) in langs #store only supported langs
-				if !isnothing(from_code(lang))
-	            	get!(trigram_models, script, Dict{String, Vector{String}}())[lang] = split(trigrams, '|')
-	        	end
-	    	end
+	# Trigram profiles of the supported languages, by script name and language ISO code.
+	# Built when the package is precompiled: nothing is read or parsed at load time.
+	const trigram_models = let
+		models = Dict{String, Dict{String, Vector{String}}}()
+		for (script, lang, trigrams) in TRIGRAM_DATA
+			isnothing(from_code(lang)) && continue  # store only supported languages
+			get!(Dict{String, Vector{String}}, models, script)[lang] = String.(split(trigrams, '|'))
 		end
+		models
 	end
 
 	## Deprecations
