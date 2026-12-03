@@ -108,4 +108,10 @@ end
   include("string_to_language.jl")
 end
 
+@testset "fixes" begin
+  include("fixes.jl")
+end
+
+include("aqua.jl")
+
 end

@@ -58,6 +58,27 @@ The `LanguageDetector` model returns the language, the script, and the confidenc
 
 The language and script detection code in this package is heavily inspired from  the rust package [whatlang-rs](https://github.com/greyblake/whatlang-rs). That package is in turn derived from [franc](https://github.com/wooorm/franc). See `LICENSE.whatlang-rs` for details.
 
+Julia 1.10 or newer is required.
+
+## Static compilation (JuliaC `--trim`)
+
+Languages.jl can be used in applications compiled with
+[JuliaC](https://github.com/JuliaLang/JuliaC.jl) `--trim=safe` (Julia 1.12+).
+Word lists, script and language detection, and `english_name`, `name` and `isocode`
+(also for values only known to be a `Language`, such as the result of `LanguageDetector`)
+compile with no verifier errors.
+
+The word lists and trigram profiles are stored in the package image when it is precompiled,
+so the package reads no files at load or run time, and compiled applications don't need its `data` directory.
+
+## Development
+
+The trigram profiles in `src/trigram_models.jl` are generated from `data/data.json`.
+After changing `data/data.json`, regenerate them with:
+
+    julia gen/generate_trigram_models.jl
+
+
 ## Deprecations
 
 The API of this package has been refurbished recently. If you have used this package earlier,

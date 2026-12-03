@@ -9,6 +9,20 @@
 
 const RELIABLE_CONFIDENCE_THRESHOLD = 0.8;
 
+# Scripts in the order in which they are checked first
+const SCRIPTS = (
+    LatinScript(), CyrillicScript(), ArabicScript(), MandarinScript(), DevanagariScript(),
+    HebrewScript(), EthiopicScript(), GeorgianScript(), BengaliScript(), HangulScript(),
+    HiraganaScript(), KatakanaScript(), GreekScript(), KannadaScript(), TamilScript(),
+    ThaiScript(), GujaratiScript(), GurmukhiScript(), TeluguScript(), MalayalamScript(),
+    OriyaScript(), MyanmarScript(), SinhalaScript(), KhmerScript()
+)
+const SCRIPT_NAMES = String[name(script) for script in SCRIPTS]
+
+const MANDARIN_INDEX = findfirst(==(MandarinScript()), SCRIPTS)::Int
+const HIRAGANA_INDEX = findfirst(==(HiraganaScript()), SCRIPTS)::Int
+const KATAKANA_INDEX = findfirst(==(KatakanaScript()), SCRIPTS)::Int
+
 """
     detect_script(text::AbstractString)
 
@@ -16,68 +30,47 @@ Detect a script for the given `text`.
 Returns either `Script` or a tuple `(Script, probability)`.
 """
 function detect_script(text::AbstractString)
-    script_counters = [
-      [LatinScript()      , 0],
-      [CyrillicScript()   , 0],
-      [ArabicScript()     , 0],
-      [MandarinScript()   , 0],
-      [DevanagariScript() , 0],
-      [HebrewScript()     , 0],
-      [EthiopicScript()   , 0],
-      [GeorgianScript()   , 0],
-      [BengaliScript()    , 0],
-      [HangulScript()     , 0],
-      [HiraganaScript()   , 0],
-      [KatakanaScript()   , 0],
-      [GreekScript()      , 0],
-      [KannadaScript()    , 0],
-      [TamilScript()      , 0],
-      [ThaiScript()       , 0],
-      [GujaratiScript()   , 0],
-      [GurmukhiScript()   , 0],
-      [TeluguScript()     , 0],
-      [MalayalamScript()  , 0],
-      [OriyaScript()      , 0],
-      [MyanmarScript()    , 0],
-      [SinhalaScript()    , 0],
-      [KhmerScript()      , 0]
-    ]
-    mn_hi_ka_list = [MandarinScript(), HiraganaScript(), KatakanaScript()]
+    index, probability = detect_script_index(text)
+    index == 0 && return nothing
+    return probability == 1.0 ? SCRIPTS[index] : (SCRIPTS[index], probability)
+end
+
+"""
+    detect_script_index(text::AbstractString)::Tuple{Int,Float64}
+
+Return the index of the script of `text` in `SCRIPTS` (0 if it is not detected) and its probability.
+
+Scripts are handled by index, so that every call is statically resolved (required by `juliac --trim`).
+"""
+function detect_script_index(text::AbstractString)::Tuple{Int,Float64}
+    counters = zeros(Int, length(SCRIPTS))
+    # Order in which the scripts are checked
+    order = collect(1:length(SCRIPTS))
 
     half = length(text) / 2
-    local found
     for ch in text
         if is_stop_char(ch); continue; end
-        for i in 1:length(script_counters)
-            script, _ = script_counters[i]
-            found = false
-            if is_script(script, ch)
-                script_counters[i][2] += 1
-                found=true
-                # This check is true for all scripts except Mandarin, Hiragana and Katakana 
+        for pos in eachindex(order)
+            index = order[pos]
+            if is_script_index(index, ch)
+                counters[index] += 1
+                # This check is true for all scripts except Mandarin, Hiragana and Katakana
                 # that all can be Japanese language
-                if script_counters[i][2] > half && !(script in mn_hi_ka_list) ; return script; end
-            end
-            # If script was found, move it closer to the front.
-            # If the text contains largely 1 or 2 scripts, this will
-            # cause these scripts to be eventually checked first.
-            if found && i>1
-                t = script_counters[i-1]
-                script_counters[i-1] = script_counters[i]
-                script_counters[i] = t
+                if counters[index] > half && !is_mandarin_or_japanese(index); return (index, 1.0); end
+                # If script was found, move it closer to the front.
+                # If the text contains largely 1 or 2 scripts, this will
+                # cause these scripts to be eventually checked first.
+                if pos > 1
+                    order[pos-1], order[pos] = order[pos], order[pos-1]
+                end
             end
         end
     end
 
     # Count the number of Mandarin, Hiragana and Katakana characters
-    mandarin_count, hiragana_count, katakana_count = 
-        map(mn_hi_ka_list) do scr
-            script_counters[indexin([scr], first.(script_counters))[1]][2]
-        end
-
-    # sort!(script_counters, lt=(x,y)->x[2]<y[2])
-    # if script_counters[1][2] > 0
-    #     return script_counters[1][2]
+    mandarin_count = counters[MANDARIN_INDEX]
+    hiragana_count = counters[HIRAGANA_INDEX]
+    katakana_count = counters[KATAKANA_INDEX]
 
     # Special check if Mandarin, Hiragana and Katakana script found
     # detection script from
@@ -86,21 +79,25 @@ function detect_script(text::AbstractString)
     if !iszero(mandarin_count) || !iszero(hiragana_count) || !iszero(katakana_count)
         japanese_count = katakana_count + hiragana_count
         total = mandarin_count + japanese_count
+        japanese_index = katakana_count > hiragana_count ? KATAKANA_INDEX : HIRAGANA_INDEX
 
         jpn_pct = japanese_count / total
-        if jpn_pct > 0.2 
-            return katakana_count > hiragana_count ? KatakanaScript() : HiraganaScript()
-        elseif jpn_pct > 0.05 
-            return (katakana_count > hiragana_count ? KatakanaScript() : HiraganaScript(), 0.5)
-        elseif jpn_pct > 0.02 
-            return (MandarinScript(), 0.5)
-        else 
-            return MandarinScript()
+        if jpn_pct > 0.2
+            return (japanese_index, 1.0)
+        elseif jpn_pct > 0.05
+            return (japanese_index, 0.5)
+        elseif jpn_pct > 0.02
+            return (MANDARIN_INDEX, 0.5)
+        else
+            return (MANDARIN_INDEX, 1.0)
         end
     else
-        return nothing
+        return (0, 0.0)
     end
 end
+
+is_mandarin_or_japanese(index::Int) =
+    index == MANDARIN_INDEX || index == HIRAGANA_INDEX || index == KATAKANA_INDEX
 
 function is_script(::CyrillicScript, ch::Char)
    return ch in '\u0400':'\u0484' || ch in '\u0487':'\u052F' || ch in '\u2DE0':'\u2DFF' || ch in '\uA640':'\uA69D' || ch == '\u1D2B' || ch == '\u1D78' || ch == '\uA69F'
@@ -220,6 +217,12 @@ function is_stop_char(ch::Char)
     return ch in '\u0000':'\u0040' || ch in '\u005B':'\u0060' || ch in '\u007B':'\u007E'
 end
 
+# `is_script(SCRIPTS[index], ch)` as a chain of statically dispatched calls
+@eval function is_script_index(index::Int, ch::Char)
+    $(Expr(:block, [:(index == $i && return is_script($(SCRIPTS[i]), ch)) for i in eachindex(SCRIPTS)]...))
+    return false
+end
+
 
 ### Trigram model
 
@@ -238,7 +241,7 @@ function count_trigrams(text::AbstractString)
     (c2, state) = next
     #c2, state = next(chars_iter, state)
     next = iterate(chars_iter, state)
-    while next != nothing #!done(chars_iter, state)
+    while next !== nothing #!done(chars_iter, state)
         #c3, state  = next(chars_iter, state)
         (c3, state) = next
         if !(c2 == ' ' && (c1 == ' ' || c3 == ' '))
@@ -252,51 +255,32 @@ function count_trigrams(text::AbstractString)
     return counter_hash
 end
 
-function get_trigrams_with_positions(text::String)
+function get_trigrams_with_positions(text::AbstractString)
     count_vec = [(v,k) for (k, v) in count_trigrams(text)]
     sort!(count_vec, rev=true)
     Dict(tri => i for (i, (c, tri)) in enumerate(count_vec[1:min(length(count_vec), TEXT_TRIGRAMS_SIZE)]))
 end
 
-detect_lang_based_on_script(text::AbstractString, script::LatinScript, options) = detect_lang_trigrams(text, script, options)
-detect_lang_based_on_script(text::AbstractString, script::CyrillicScript, options) = detect_lang_trigrams(text, script, options)
-detect_lang_based_on_script(text::AbstractString, script::DevanagariScript, options) = detect_lang_trigrams(text, script, options)
-detect_lang_based_on_script(text::AbstractString, script::HebrewScript, options) = detect_lang_trigrams(text, script, options)
-detect_lang_based_on_script(text::AbstractString, script::EthiopicScript, options) = detect_lang_trigrams(text, script, options)
-detect_lang_based_on_script(text::AbstractString, script::ArabicScript, options) = detect_lang_trigrams(text, script, options)
-function detect_lang_based_on_script(text::AbstractString, script::Union{MandarinScript, Tuple{MandarinScript, Float64}}, options)
-    if isequal(typeof(script), MandarinScript) 
-        ("Cmn", 1.0)
-    else
-        ("Cmn", last(script))
-    end
-end
-detect_lang_based_on_script(text::AbstractString, script::BengaliScript, options) = ("Ben", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::HangulScript, options) = ("Kor", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::GeorgianScript, options) = ("Kat", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::GreekScript, options) = ("Ell", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::KannadaScript, options) = ("Kan", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::TamilScript, options) = ("Tam", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::ThaiScript, options) = ("Tha", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::GujaratiScript, options) = ("Guj", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::GurmukhiScript, options) = ("Pan", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::TeluguScript, options) = ("Tel", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::MalayalamScript, options) = ("Mal", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::OriyaScript, options) = ("Ori", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::MyanmarScript, options) = ("Mya", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::SinhalaScript, options) = ("Sin", 1.0)
-detect_lang_based_on_script(text::AbstractString, script::KhmerScript, options) = ("Khm", 1.0)
-function detect_lang_based_on_script(
-    text::AbstractString, 
-    script::Union{HiraganaScript, KatakanaScript, Tuple{Union{HiraganaScript, KatakanaScript}, Float64}}, 
-    options
+# Scripts that are written in one language only, with the ISO code of that language.
+# Languages of other scripts are detected with the trigram models.
+const SCRIPT_LANGUAGE = Dict{String,String}(
+    "Mandarin" => "Cmn", "Bengali" => "Ben", "Hangul" => "Kor", "Georgian" => "Kat",
+    "Greek" => "Ell", "Kannada" => "Kan", "Tamil" => "Tam", "Thai" => "Tha",
+    "Gujarati" => "Guj", "Gurmukhi" => "Pan", "Telugu" => "Tel", "Malayalam" => "Mal",
+    "Oriya" => "Ori", "Myanmar" => "Mya", "Sinhala" => "Sin", "Khmer" => "Khm",
+    "Hiragana" => "Jpn", "Katakana" => "Jpn",
 )
-    @info script
-    if isequal(typeof(script), Tuple{Union{HiraganaScript, KatakanaScript}, Float64}) 
-        ("Jpn", last(script))
-    else
-        ("Jpn", 1.0) 
-    end
+
+"""
+    detect_lang_based_on_script(text, script_index::Int, script_probability::Float64, options)
+
+Return the ISO code of the language of `text` (or `nothing`) and the confidence.
+"""
+function detect_lang_based_on_script(text::AbstractString, script_index::Int, script_probability::Float64, options)
+    script_name = SCRIPT_NAMES[script_index]
+    models = get(trigram_models, script_name, nothing)
+    isnothing(models) || return detect_lang_trigrams(text, models, options)
+    return (SCRIPT_LANGUAGE[script_name], script_probability)
 end
 
 
@@ -312,14 +296,23 @@ default_options() = LangDetectOptions(Trigram, Vector{Language}(), Vector{Langua
 
 detect_lang_trigrams(text::AbstractString, script::Script, options) = detect_lang_trigrams(text, trigram_models[name(script)], options)
 
+# Whether the language with ISO `code` passes the white and black lists of `options`
+function is_allowed(options::LangDetectOptions, code::String)
+    lang = from_code(code)
+    is_listed(list) = !isnothing(list) && any(l -> l === lang, list)
+    has_list(list) = !isnothing(list) && !isempty(list)
+    has_list(options.whitelist) && !is_listed(options.whitelist) && return false
+    has_list(options.blacklist) && is_listed(options.blacklist) && return false
+    return true
+end
+
 function detect_lang_trigrams(text::AbstractString, lang_trigrams_list::Dict{String, Vector{String}}, options )
     lang_distances = Vector{Tuple{String, Int}}()
     trigrams = get_trigrams_with_positions(text)
 
     for (lang, lang_trigrams) in lang_trigrams_list
 
-        if !isempty(options.whitelist) && !contains(==, options.whitelist, lang); continue; end
-        if !isempty(options.blacklist) && contains(==, options.blacklist, lang); continue; end
+        is_allowed(options, lang) || continue
 
         dist = calculate_distance(lang_trigrams, trigrams)
         push!(lang_distances, (lang, dist))
@@ -395,10 +388,10 @@ end
 
 Returns a tuple `(Language, Script, confidence)` for the given `text`
 """
-function(m::LanguageDetector)(text::AbstractString, options=default_options())
-    if text==""; throw(ArgumentError("Cannot detect language for empty text")); end
-    script = detect_script(text)
-    if isnothing(script); return (nothing, nothing, 0); end
-    lang, conf = detect_lang_based_on_script(text, script, options)
-    return (from_code(lang), script, conf)
+function (m::LanguageDetector)(text::AbstractString, options::LangDetectOptions=default_options())
+    if isempty(text); throw(ArgumentError("Cannot detect language for empty text")); end
+    script_index, script_probability = detect_script_index(text)
+    if script_index == 0; return (nothing, nothing, 0); end
+    lang, conf = detect_lang_based_on_script(text, script_index, script_probability, options)
+    return (isnothing(lang) ? nothing : from_code(lang), SCRIPTS[script_index], conf)
 end

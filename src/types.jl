@@ -5,26 +5,30 @@ abstract type Language; end
 # Portuguese, Romanian, Russian, Spanish, Swedish, Turkish
 
 # These are ISO 639-2T alpha-3 and ISO 639-3 codes
+#
+# The methods for instances look the values up in `LANGUAGE_INFO` instead of dispatching on the
+# language type. Calls with a value only known to be a `Language` (for example, the result of
+# `LanguageDetector`) are then statically resolved, as required by `juliac --trim`.
 """
-    isocode(lang::T) where {T<:Language}
+    isocode(lang::Language)
 
 Returns ISO code of the `lang`
 """
-isocode(lang::T) where {T<:Language} = isocode(T)
+isocode(@nospecialize(lang::Language)) = language_info(lang).isocode
 
 """
-    name(lang::T) where {T<:Language}
+    name(lang::Language)
 
 Returns the self-name of the language `lang`.
 """
-name(lang::T) where {T<:Language} = name(T)
+name(@nospecialize(lang::Language)) = language_info(lang).name
 
 """
-    english_name(lang::T) where {T<:Language}
+    english_name(lang::Language)
 
 Returns the name of the language `lang` in English.
 """
-english_name(lang::T) where {T<:Language} = english_name(T)
+english_name(@nospecialize(lang::Language)) = language_info(lang).english_name
 
 struct Esperanto <: Language; end;	english_name(::Type{Esperanto}) = "Esperanto";	name(::Type{Esperanto}) = "Esperanto";	isocode(::Type{Esperanto}) = "epo";
 struct English <: Language; end;	english_name(::Type{English}) = "English";	name(::Type{English}) = "English";	isocode(::Type{English}) = "eng"
@@ -113,7 +117,7 @@ struct Uyghur <: Language; end;	english_name(::Type{Uyghur}) = "Uyghur";	name(::
 struct Swahili <: Language; end;	english_name(::Type{Swahili}) = "Swahili";	name(::Type{Swahili}) = "Kiswahili";	isocode(::Type{Swahili}) = "swh"
 struct NahuatlHuasteca <: Language; end;  english_name(::Type{NahuatlHuasteca}) = "NahuatlHuasteca";  name(::Type{NahuatlHuasteca}) = "Nahuatlajtoli";  isocode(::Type{NahuatlHuasteca}) = "nhw"
 
-global const code_to_lang = Dict{String, Language}(
+const code_to_lang = Dict{String, Language}(
     "epo"  => Esperanto(),
     "eng"  => English(),
     "rus"  => Russian(),
@@ -211,13 +215,13 @@ function from_code(code::String)
 end
 
 # Dict of {'English name' => Language()}
-englishname_to_lang = Dict{String, Language}(lowercase(english_name(x)) => x() for x in subtypes(Language));
+const englishname_to_lang = Dict{String, Language}(lowercase(english_name(x)) => x() for x in subtypes(Language));
 
 # Dict of {'Isocode' => Language()} -> same as code_to_lang
-isocode_to_lang = Dict{String, Language}(lowercase(isocode(x)) => x() for x in subtypes(Language));
+const isocode_to_lang = Dict{String, Language}(lowercase(isocode(x)) => x() for x in subtypes(Language));
 
 # Merge above dicts for cover
-global const string_to_lang = merge(englishname_to_lang, isocode_to_lang);
+const string_to_lang = merge(englishname_to_lang, isocode_to_lang);
 
 # Constructor for Language struct using string (isocode or english name)
 Language(lang::String) = get(string_to_lang, lowercase(lang), nothing)
